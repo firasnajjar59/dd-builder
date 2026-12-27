@@ -158,6 +158,10 @@
     return DEFAULT_DDR.map(x => ({ ...x }));
   }
 
+  function deepClone(obj){
+    return JSON.parse(JSON.stringify(obj));
+  }
+
   function createLineModel(opts = {}){
     const uid = `ln_${nextLineUid++}`;
     return {
@@ -170,8 +174,12 @@
       mode: 'upload', // 'upload' | 'ai'
       status: null, // { kind: 'ok'|'warn'|'err'|'info', text: '' }
       aiStatus: null,
+      periodStatus: null,
       aiJsonDraft: '',
       ddrOpen: false,
+      diffOpen: false,
+      baseline: opts.baseline || null,
+      replacedDays: opts.replacedDays || {},
       ddr: Array.isArray(opts.ddr) ? opts.ddr.map(x => ({
         type: 'DDR',
         number: String(x.number || '').trim(),
@@ -460,11 +468,168 @@
       };
     });
 
+    if(!line.baseline && (line.days[dayKey] || []).length > 0){
+      const bDays = emptyDaysObj();
+      const bSched = emptySchedulesObj();
+      bDays[dayKey] = deepClone(line.days[dayKey]);
+      bSched[dayKey] = deepClone(line.schedules[dayKey] || {});
+      line.baseline = { days: bDays, schedules: bSched, label: 'הסידור הקודם' };
+    }else if(line.baseline && !(line.baseline.days[dayKey] || []).length && (line.days[dayKey] || []).length > 0){
+      line.baseline.days[dayKey] = deepClone(line.days[dayKey]);
+      line.baseline.schedules[dayKey] = deepClone(line.schedules[dayKey] || {});
+    }
+
     line.days[dayKey] = dayArr;
     line.schedules[dayKey] = schedObj;
     line.periodStatus = null;
+    if(line.baseline && (line.baseline.days[dayKey] || []).length > 0){
+      line.replacedDays = line.replacedDays || {};
+      line.replacedDays[dayKey] = true;
+    }
     if(ddrList.length) line.ddr = ddrList;
     return { count: dayArr.length, ddrCount: ddrList.length };
+  }
+
+  /* ---------------- Diff Comparison Against Previous Version ---------------- */
+  function extractComparableTrips(schedDuty){
+    const raw = Array.isArray(schedDuty?.activities) ? schedDuty.activities : [];
+    const driving = raw.filter(a => a && (a.type === 'נסיעה מסחרית' || a.type === 'נסיעה ריקה'));
+    const list = driving.length ? driving : raw;
+    return list.filter(a => a && typeof a === 'object').map(a => ({
+      type: String(a.type || '').trim(),
+      start: String(a.start || '').trim(),
+      end: String(a.end || '').trim(),
+      from: cleanStationName(a.from),
+      to: cleanStationName(a.to)
+    }));
+  }
+
+  function compareLineDayWithBaseline(ln, dayKey){
+    if(!ln?.baseline || !ln.replacedDays?.[dayKey]) return null;
+    const oldArr = Array.isArray(ln.baseline.days?.[dayKey]) ? ln.baseline.days[dayKey] : [];
+    const newArr = Array.isArray(ln.days?.[dayKey]) ? ln.days[dayKey] : [];
+    if(!oldArr.length || !newArr.length) return null;
+
+    const oldSched = ln.baseline.schedules?.[dayKey] || {};
+    const newSched = ln.schedules?.[dayKey] || {};
+    const oldMap = new Map(oldArr.map(d => [String(d.number), d]));
+    const newMap = new Map(newArr.map(d => [String(d.number), d]));
+    const allNums = [...new Set([...oldMap.keys(), ...newMap.keys()])]
+      .sort((a, b) => a.localeCompare(b, 'en', { numeric: true }));
+
+    const changed = [];
+    const added = [];
+    const removed = [];
+    let unchanged = 0;
+
+    for(const num of allNums){
+      const o = oldMap.get(num);
+      const n = newMap.get(num);
+      if(!o && n){
+        const nTrips = extractComparableTrips(newSched[num]);
+        added.push({
+          number: num,
+          newStart: n.start,
+          newEnd: n.end,
+          tripCount: nTrips.length
+        });
+        continue;
+      }
+      if(o && !n){
+        const oTrips = extractComparableTrips(oldSched[num]);
+        removed.push({
+          number: num,
+          oldStart: o.start,
+          oldEnd: o.end,
+          tripCount: oTrips.length
+        });
+        continue;
+      }
+
+      const tags = new Set();
+      const details = [];
+      if(o.start !== n.start || o.end !== n.end){
+        tags.add('שעות משמרת');
+        details.push(`שעות משמרת: ${o.start}–${o.end} ← ${n.start}–${n.end}`);
+      }
+
+      const oTrips = extractComparableTrips(oldSched[num]);
+      const nTrips = extractComparableTrips(newSched[num]);
+      if(oTrips.length !== nTrips.length){
+        tags.add('מספר נסיעות');
+        details.push(`מספר נסיעות: ${oTrips.length} ← ${nTrips.length}`);
+      }
+
+      const maxLen = Math.max(oTrips.length, nTrips.length);
+      let tripDiffLines = 0;
+      let extraTripDiffs = 0;
+      for(let i = 0; i < maxLen; i++){
+        const ot = oTrips[i];
+        const nt = nTrips[i];
+        if(ot && nt){
+          const timeChanged = ot.start !== nt.start || ot.end !== nt.end;
+          const locChanged = ot.from !== nt.from || ot.to !== nt.to;
+          const typeChanged = ot.type !== nt.type;
+          if(timeChanged) tags.add('זמני נסיעות');
+          if(locChanged) tags.add('מיקום נסיעות');
+          if(typeChanged) tags.add('סוג נסיעה');
+          if(timeChanged || locChanged || typeChanged){
+            if(tripDiffLines < 4){
+              const parts = [];
+              if(timeChanged) parts.push(`${ot.start}–${ot.end} ← ${nt.start}–${nt.end}`);
+              if(locChanged) parts.push(`${ot.from || '—'}→${ot.to || '—'} ← ${nt.from || '—'}→${nt.to || '—'}`);
+              if(typeChanged) parts.push(`${ot.type} ← ${nt.type}`);
+              details.push(`נסיעה #${i + 1}: ${parts.join(' · ')}`);
+              tripDiffLines++;
+            }else{
+              extraTripDiffs++;
+            }
+          }
+        }else if(!ot && nt){
+          tags.add('מספר נסיעות');
+          if(tripDiffLines < 4){
+            details.push(`נסיעה #${i + 1} נוספה: ${nt.start}–${nt.end} (${nt.from || '—'}→${nt.to || '—'})`);
+            tripDiffLines++;
+          }else{
+            extraTripDiffs++;
+          }
+        }else if(ot && !nt){
+          tags.add('מספר נסיעות');
+          if(tripDiffLines < 4){
+            details.push(`נסיעה #${i + 1} הוסרה: ${ot.start}–${ot.end} (${ot.from || '—'}→${ot.to || '—'})`);
+            tripDiffLines++;
+          }else{
+            extraTripDiffs++;
+          }
+        }
+      }
+      if(extraTripDiffs > 0){
+        details.push(`ועוד ${extraTripDiffs} שינויי נסיעות נוספים`);
+      }
+
+      if(tags.size > 0){
+        changed.push({
+          number: num,
+          oldStart: o.start,
+          oldEnd: o.end,
+          newStart: n.start,
+          newEnd: n.end,
+          tags: [...tags],
+          details
+        });
+      }else{
+        unchanged++;
+      }
+    }
+
+    return {
+      baselineLabel: ln.baseline.label || 'גרסה קודמת',
+      changed,
+      added,
+      removed,
+      unchanged,
+      totalAffected: changed.length + added.length + removed.length
+    };
   }
 
   /* ---------------- AI Prompt & JSON Parser ---------------- */
@@ -635,6 +800,8 @@
     if(!data || typeof data !== 'object' || !data.lines || typeof data.lines !== 'object'){
       throw new Error('הקובץ אינו בפורמט dd.json תקין (חסר שדה lines).');
     }
+    const oldVer = Number(data.version || 0);
+    const baselineLabel = oldVer > 0 ? `גרסה ${oldVer}` : (sourceLabel || 'גרסה קודמת');
     const fallbackCodes = { red: 'L1', yellow: 'L3', green: 'L4' };
     const loadedLines = Object.entries(data.lines).map(([key, cfg]) => {
       const days = emptyDaysObj();
@@ -660,24 +827,24 @@
       const code = (rawCode !== undefined && rawCode !== null)
         ? String(rawCode).trim().toUpperCase().replace(/_+$/, '')
         : (fallbackCodes[key] || '');
+      const cnt = Object.values(days).reduce((s, a) => s + a.length, 0);
       const ln = createLineModel({
         key,
         label: String(cfg?.label || key).trim(),
         code,
         ddr: Array.isArray(cfg?.ddr) ? cfg.ddr : cloneDefaultDdr(),
         days,
-        schedules
+        schedules,
+        baseline: cnt > 0 ? { days: deepClone(days), schedules: deepClone(schedules), label: baselineLabel } : null
       });
-      const cnt = Object.values(days).reduce((s, a) => s + a.length, 0);
       if(cnt > 0){
-        ln.status = { kind: 'info', text: `נטען מ־${sourceLabel || 'dd.json'}: ${cnt} סידורים קיימים (אפשר להעלות PDF חדש להחלפה).` };
+        ln.status = { kind: 'info', text: `נטען מ־${sourceLabel || 'dd.json'}: ${cnt} סידורים קיימים (אפשר להעלות PDF חדש להחלפה ולהשוואה אוטומטית).` };
       }
       return ln;
     });
 
     if(!loadedLines.length) throw new Error('לא נמצאו קווים בקובץ.');
     state.lines = loadedLines;
-    const oldVer = Number(data.version || 0);
     state.version = oldVer > 0 ? oldVer + 1 : 1;
     state.updated = todayIso();
     state.defaultLine = data.defaultLine && data.lines[data.defaultLine] ? data.defaultLine : loadedLines[0].key;
@@ -741,6 +908,66 @@
     const arr = ln.days[dayKey] || [];
     const ps = [...new Set(arr.map(x => x.summary?.period).filter(Boolean))];
     return ps.join(', ');
+  }
+
+  function renderLineDiffHtml(ln, diff){
+    if(!diff) return '';
+    const ddLabel = num => ln.code ? `${ln.code}_DD${num}` : `DD${num}`;
+    const total = diff.totalAffected;
+    const summaryText = total === 0
+      ? `🔍 השוואה מול ${diff.baselineLabel}: 0 משמרות השתנו (זהה)`
+      : `🔍 השוואה מול ${diff.baselineLabel}: ${total} ${total === 1 ? 'משמרת השתנתה' : 'משמרות השתנו'}`;
+
+    const parts = [];
+    if(diff.changed.length) parts.push(`<span class="diff-pill changed">השתנו: ${diff.changed.length}</span>`);
+    if(diff.added.length) parts.push(`<span class="diff-pill added">נוספו: ${diff.added.length}</span>`);
+    if(diff.removed.length) parts.push(`<span class="diff-pill removed">הוסרו: ${diff.removed.length}</span>`);
+    parts.push(`<span class="diff-pill same">ללא שינוי: ${diff.unchanged}</span>`);
+
+    const rowsHtml = [];
+    diff.changed.forEach(item => {
+      rowsHtml.push(`<div class="diff-item is-changed">
+        <div class="diff-item-head">
+          <strong class="mono">${escapeHtml(ddLabel(item.number))}</strong>
+          <div class="diff-tags">
+            ${item.tags.map(t => `<span class="diff-tag">${escapeHtml(t)}</span>`).join('')}
+          </div>
+        </div>
+        <ul class="diff-details">
+          ${item.details.map(d => `<li>${escapeHtml(d)}</li>`).join('')}
+        </ul>
+      </div>`);
+    });
+    diff.added.forEach(item => {
+      rowsHtml.push(`<div class="diff-item is-added">
+        <div class="diff-item-head">
+          <strong class="mono">${escapeHtml(ddLabel(item.number))}</strong>
+          <div class="diff-tags"><span class="diff-tag tag-added">משמרת חדשה</span></div>
+        </div>
+        <ul class="diff-details">
+          <li>שעות: ${escapeHtml(item.newStart)}–${escapeHtml(item.newEnd)} · ${item.tripCount} נסיעות</li>
+        </ul>
+      </div>`);
+    });
+    diff.removed.forEach(item => {
+      rowsHtml.push(`<div class="diff-item is-removed">
+        <div class="diff-item-head">
+          <strong class="mono">${escapeHtml(ddLabel(item.number))}</strong>
+          <div class="diff-tags"><span class="diff-tag tag-removed">הוסרה</span></div>
+        </div>
+        <ul class="diff-details">
+          <li>הייתה: ${escapeHtml(item.oldStart)}–${escapeHtml(item.oldEnd)} · ${item.tripCount} נסיעות</li>
+        </ul>
+      </div>`);
+    });
+
+    return `<details class="sub-accordion diff-accordion ${total === 0 ? 'diff-same' : 'diff-has-changes'}" data-diff-accordion ${ln.diffOpen ? 'open' : ''}>
+      <summary>${escapeHtml(summaryText)}</summary>
+      <div class="diff-stats">${parts.join('')}</div>
+      ${total === 0
+        ? `<div class="status-note ok" style="margin-top:8px">כל המשמרות, הזמנים, הנסיעות והמיקומים זהים לגרסה הקודמת — אפשר פשוט להאריך את טווח התאריכים למעלה.</div>`
+        : `<div class="diff-list">${rowsHtml.join('')}</div>`}
+    </details>`;
   }
 
   function renderLineCardHtml(ln, index){
@@ -858,6 +1085,8 @@
         </div>
         ${ln.periodStatus ? `<div class="status-note ${ln.periodStatus.kind}">${escapeHtml(ln.periodStatus.text)}</div>` : ''}
       </div>` : ''}
+
+      ${renderLineDiffHtml(ln, compareLineDayWithBaseline(ln, ln.activeDay))}
 
       <details class="sub-accordion" data-ddr-accordion ${ln.ddrOpen ? 'open' : ''}>
         <summary>משמרות כוננות DDR (${ln.ddr.length})</summary>
@@ -1144,6 +1373,11 @@
         const cnt = applyPeriodToLineDay(ln, ln.activeDay, nextRange.start, nextRange.end);
         ln.periodStatus = { kind: 'ok', text: `✓ עודכן לחודש הבא המלא: ${isoToDmy(nextRange.start)}–${isoToDmy(nextRange.end)} (${cnt} סידורים).` };
         renderAll();
+      });
+
+      card.querySelector('[data-diff-accordion]')?.addEventListener('toggle', e => {
+        const ln = getLn();
+        if(ln) ln.diffOpen = !!e.currentTarget.open;
       });
 
       // DDR editor

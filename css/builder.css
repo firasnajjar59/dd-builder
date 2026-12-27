@@ -527,3 +527,80 @@ textarea{resize:vertical;line-height:1.4}
 }
 .period-actions .btn{flex:1 1 auto}
 
+/* Diff comparison accordion */
+.diff-accordion.diff-has-changes{
+  border-color:var(--warn-bd);
+  background:var(--warn-bg);
+}
+.diff-accordion.diff-has-changes summary{color:var(--warn-fg)}
+.diff-accordion.diff-same{
+  border-color:var(--ok-bd);
+  background:var(--ok-bg);
+}
+.diff-accordion.diff-same summary{color:var(--ok-fg)}
+.diff-stats{
+  display:flex;
+  flex-wrap:wrap;
+  gap:6px;
+  margin-top:8px;
+}
+.diff-pill{
+  font-size:11.5px;
+  font-weight:800;
+  padding:3px 8px;
+  border-radius:999px;
+  border:1px solid var(--line);
+  background:var(--card);
+  color:var(--text);
+}
+.diff-pill.changed{background:var(--warn-bg);color:var(--warn-fg);border-color:var(--warn-bd)}
+.diff-pill.added{background:var(--ok-bg);color:var(--ok-fg);border-color:var(--ok-bd)}
+.diff-pill.removed{background:var(--err-bg);color:var(--err-fg);border-color:var(--err-bd)}
+.diff-pill.same{color:var(--muted)}
+.diff-list{
+  margin-top:8px;
+  display:flex;
+  flex-direction:column;
+  gap:8px;
+  max-height:320px;
+  overflow-y:auto;
+}
+.diff-item{
+  padding:8px 10px;
+  border-radius:10px;
+  background:var(--card);
+  border:1px solid var(--line);
+  border-right:3px solid var(--accent);
+}
+.diff-item.is-changed{border-right-color:#d97706}
+.diff-item.is-added{border-right-color:#16a34a}
+.diff-item.is-removed{border-right-color:#dc2626}
+.diff-item-head{
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:6px;
+  flex-wrap:wrap;
+}
+.diff-tags{display:flex;flex-wrap:wrap;gap:4px}
+.diff-tag{
+  font-size:11px;
+  font-weight:750;
+  padding:2px 7px;
+  border-radius:999px;
+  background:var(--accent-soft);
+  color:var(--accent-strong);
+}
+html[data-theme="dark"] .diff-tag{color:var(--accent)}
+.diff-tag.tag-added{background:var(--ok-bg);color:var(--ok-fg)}
+.diff-tag.tag-removed{background:var(--err-bg);color:var(--err-fg)}
+.diff-details{
+  margin:6px 0 0;
+  padding:0 16px 0 0;
+  font-size:12px;
+  line-height:1.45;
+  color:var(--text);
+}
+.diff-details li{margin:2px 0}
+
+
