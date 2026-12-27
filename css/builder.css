@@ -485,3 +485,45 @@ textarea{resize:vertical;line-height:1.4}
   overflow:auto;
   white-space:pre;
 }
+
+/* Period date-range editor */
+.period-editor-box{
+  margin-top:10px;
+  padding:10px;
+  border-radius:12px;
+  background:var(--surface);
+  border:1px solid var(--line);
+}
+.period-editor-head{
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:8px;
+  margin-bottom:8px;
+  flex-wrap:wrap;
+}
+.period-editor-head strong{font-size:13px}
+.period-hint{
+  margin:8px 0;
+  font-size:12px;
+  line-height:1.45;
+  color:var(--muted);
+}
+.period-grid{
+  display:grid;
+  grid-template-columns:1fr 1fr;
+  gap:8px;
+  margin-top:6px;
+}
+.period-grid input[type="date"]{
+  padding:8px 8px;
+  font-size:13.5px;
+}
+.period-actions{
+  display:flex;
+  flex-wrap:wrap;
+  gap:6px;
+  margin-top:8px;
+}
+.period-actions .btn{flex:1 1 auto}
+

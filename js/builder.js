@@ -48,6 +48,95 @@
     return `${y}-${m}-${day}`;
   }
 
+  function isoToDmy(iso){
+    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(iso || '').trim());
+    return m ? `${m[3]}.${m[2]}.${m[1]}` : '';
+  }
+
+  function formatPeriodRange(startIso, endIso){
+    const s = isoToDmy(startIso);
+    const e = isoToDmy(endIso);
+    return (s && e) ? `${s} -${e}` : '';
+  }
+
+  function parsePeriodRange(raw){
+    const s = String(raw || '').trim();
+    if(!s) return null;
+    const matches = [...s.matchAll(/(\d{2})[./](\d{2})[./](\d{4})|(\d{4})-(\d{2})-(\d{2})/g)];
+    if(matches.length < 2) return null;
+    const toIso = m => m[4] ? `${m[4]}-${m[5]}-${m[6]}` : `${m[3]}-${m[2]}-${m[1]}`;
+    const start = toIso(matches[0]);
+    const end = toIso(matches[1]);
+    if(!/^\d{4}-\d{2}-\d{2}$/.test(start) || !/^\d{4}-\d{2}-\d{2}$/.test(end)) return null;
+    return { start, end };
+  }
+
+  function lastDayOfMonth(year, month1Based){
+    return new Date(Date.UTC(year, month1Based, 0)).getUTCDate();
+  }
+
+  function extendIsoByOneMonth(iso){
+    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(iso || '').trim());
+    if(!m) return '';
+    let y = Number(m[1]), mo = Number(m[2]), d = Number(m[3]);
+    const wasMonthEnd = d >= lastDayOfMonth(y, mo);
+    mo += 1;
+    if(mo > 12){ mo = 1; y += 1; }
+    const nextMax = lastDayOfMonth(y, mo);
+    const nextDay = wasMonthEnd ? nextMax : Math.min(d, nextMax);
+    return `${String(y).padStart(4, '0')}-${String(mo).padStart(2, '0')}-${String(nextDay).padStart(2, '0')}`;
+  }
+
+  function nextFullMonthRange(baseIso){
+    const ref = /^\d{4}-\d{2}-\d{2}$/.test(String(baseIso || '')) ? baseIso : todayIso();
+    let y = Number(ref.slice(0, 4)), mo = Number(ref.slice(5, 7)) + 1;
+    if(mo > 12){ mo = 1; y += 1; }
+    const maxD = lastDayOfMonth(y, mo);
+    const ym = `${String(y).padStart(4, '0')}-${String(mo).padStart(2, '0')}`;
+    return { start: `${ym}-01`, end: `${ym}-${String(maxD).padStart(2, '0')}` };
+  }
+
+  function getLineDayPeriodRange(ln, dayKey){
+    let minStart = '', maxEnd = '';
+    const feed = raw => {
+      const p = parsePeriodRange(raw);
+      if(!p) return;
+      if(!minStart || p.start < minStart) minStart = p.start;
+      if(!maxEnd || p.end > maxEnd) maxEnd = p.end;
+    };
+    (ln.days[dayKey] || []).forEach(d => { if(d?.summary?.period) feed(d.summary.period); });
+    Object.values(ln.schedules[dayKey] || {}).forEach(d => { if(d?.summary?.period) feed(d.summary.period); });
+    return (minStart && maxEnd) ? { start: minStart, end: maxEnd } : { start: '', end: '' };
+  }
+
+  function applyPeriodToLineDay(ln, dayKey, startIso, endIso){
+    const period = formatPeriodRange(startIso, endIso);
+    if(!period) return 0;
+    let count = 0;
+    (ln.days[dayKey] || []).forEach(d => {
+      if(!d || typeof d !== 'object') return;
+      d.summary = { ...(d.summary || {}), period };
+      count++;
+    });
+    Object.values(ln.schedules[dayKey] || {}).forEach(d => {
+      if(!d || typeof d !== 'object') return;
+      d.summary = { ...(d.summary || {}), period };
+    });
+    return count;
+  }
+
+  function getAllLinesPeriodRange(){
+    let minStart = '', maxEnd = '';
+    state.lines.forEach(ln => {
+      for(let d = 0; d <= 6; d++){
+        const p = getLineDayPeriodRange(ln, String(d));
+        if(p.start && (!minStart || p.start < minStart)) minStart = p.start;
+        if(p.end && (!maxEnd || p.end > maxEnd)) maxEnd = p.end;
+      }
+    });
+    return (minStart && maxEnd) ? { start: minStart, end: maxEnd } : { start: '', end: '' };
+  }
+
   function escapeHtml(v){
     return String(v ?? '')
       .replace(/&/g, '&amp;')
@@ -373,6 +462,7 @@
 
     line.days[dayKey] = dayArr;
     line.schedules[dayKey] = schedObj;
+    line.periodStatus = null;
     if(ddrList.length) line.ddr = ddrList;
     return { count: dayArr.length, ddrCount: ddrList.length };
   }
@@ -628,6 +718,9 @@
   function syncGlobalInputs(){
     if($('ddVersionInput')) $('ddVersionInput').value = String(state.version);
     if($('ddUpdatedInput')) $('ddUpdatedInput').value = state.updated;
+    const p = getAllLinesPeriodRange();
+    if($('globalPeriodStart') && p.start) $('globalPeriodStart').value = p.start;
+    if($('globalPeriodEnd') && p.end) $('globalPeriodEnd').value = p.end;
     renderDefaultLineSelect();
   }
 
@@ -655,6 +748,10 @@
     const loadedDays = Object.entries(ln.days).filter(([, a]) => a.length > 0);
     const activeArr = ln.days[ln.activeDay] || [];
     const activeSched = ln.schedules[ln.activeDay] || {};
+    const activePeriod = getLineDayPeriodRange(ln, ln.activeDay);
+    const activePeriodBadge = activePeriod.start && activePeriod.end
+      ? `${isoToDmy(activePeriod.start)}–${isoToDmy(activePeriod.end)}`
+      : 'ללא תאריך';
     const titleLabel = ln.label ? `קו ${ln.label}` : `קו #${index + 1}`;
     const colorHint = ['red','yellow','green','blue','purple','orange'].includes(ln.key) ? ln.key : '';
 
@@ -739,6 +836,28 @@
         </div>
         ${ln.aiStatus ? `<div class="status-note ${ln.aiStatus.kind}">${escapeHtml(ln.aiStatus.text)}</div>` : ''}
       </div>
+
+      ${activeArr.length ? `<div class="period-editor-box" data-period-box>
+        <div class="period-editor-head">
+          <strong>📅 טווח תאריכי תוקף הסידורים</strong>
+          <span class="badge" data-period-badge>${escapeHtml(activePeriodBadge)}</span>
+        </div>
+        <div class="period-grid">
+          <div class="field">
+            <label>מתאריך</label>
+            <input type="date" data-period-start value="${escapeHtml(activePeriod.start)}">
+          </div>
+          <div class="field">
+            <label>עד תאריך</label>
+            <input type="date" data-period-end value="${escapeHtml(activePeriod.end)}">
+          </div>
+        </div>
+        <div class="period-actions">
+          <button type="button" class="btn secondary sm" data-action="extend-period-month">＋ הארך סיום בחודש</button>
+          <button type="button" class="btn secondary sm" data-action="period-next-month">📅 חודש הבא מלא</button>
+        </div>
+        ${ln.periodStatus ? `<div class="status-note ${ln.periodStatus.kind}">${escapeHtml(ln.periodStatus.text)}</div>` : ''}
+      </div>` : ''}
 
       <details class="sub-accordion" data-ddr-accordion ${ln.ddrOpen ? 'open' : ''}>
         <summary>משמרות כוננות DDR (${ln.ddr.length})</summary>
@@ -986,6 +1105,47 @@
         }
       });
 
+      // Per-line period date-range editor
+      const pStartInp = card.querySelector('[data-period-start]');
+      const pEndInp = card.querySelector('[data-period-end]');
+      const applyLinePeriodFromInputs = () => {
+        const ln = getLn(); if(!ln) return;
+        const s = String(pStartInp?.value || '').trim();
+        const e = String(pEndInp?.value || '').trim();
+        if(!s || !e) return;
+        if(e < s){
+          ln.periodStatus = { kind: 'err', text: 'תאריך הסיום חייב להיות מאוחר או שווה לתאריך ההתחלה.' };
+          renderAll();
+          return;
+        }
+        const cnt = applyPeriodToLineDay(ln, ln.activeDay, s, e);
+        ln.periodStatus = { kind: 'ok', text: `✓ טווח התאריכים עודכן ל־${isoToDmy(s)}–${isoToDmy(e)} (${cnt} סידורים).` };
+        renderAll();
+      };
+      pStartInp?.addEventListener('change', applyLinePeriodFromInputs);
+      pEndInp?.addEventListener('change', applyLinePeriodFromInputs);
+
+      card.querySelector('[data-action="extend-period-month"]')?.addEventListener('click', () => {
+        const ln = getLn(); if(!ln) return;
+        const cur = getLineDayPeriodRange(ln, ln.activeDay);
+        const startIso = cur.start || todayIso();
+        const baseEnd = cur.end || startIso;
+        const nextEnd = extendIsoByOneMonth(baseEnd);
+        if(!nextEnd) return;
+        const cnt = applyPeriodToLineDay(ln, ln.activeDay, startIso, nextEnd);
+        ln.periodStatus = { kind: 'ok', text: `✓ תאריך הסיום הוארך בחודש ל־${isoToDmy(startIso)}–${isoToDmy(nextEnd)} (${cnt} סידורים).` };
+        renderAll();
+      });
+
+      card.querySelector('[data-action="period-next-month"]')?.addEventListener('click', () => {
+        const ln = getLn(); if(!ln) return;
+        const cur = getLineDayPeriodRange(ln, ln.activeDay);
+        const nextRange = nextFullMonthRange(cur.end || todayIso());
+        const cnt = applyPeriodToLineDay(ln, ln.activeDay, nextRange.start, nextRange.end);
+        ln.periodStatus = { kind: 'ok', text: `✓ עודכן לחודש הבא המלא: ${isoToDmy(nextRange.start)}–${isoToDmy(nextRange.end)} (${cnt} סידורים).` };
+        renderAll();
+      });
+
       // DDR editor
       card.querySelector('[data-ddr-accordion]')?.addEventListener('toggle', e => {
         const ln = getLn();
@@ -1210,6 +1370,65 @@
       state.lines = [createLineModel({ key: 'red', label: 'אדום', code: 'L1' })];
       state.defaultLine = 'red';
       setGlobalStatus('', '');
+      renderAll();
+    });
+
+    $('applyGlobalPeriodBtn')?.addEventListener('click', () => {
+      const s = String($('globalPeriodStart')?.value || '').trim();
+      const e = String($('globalPeriodEnd')?.value || '').trim();
+      if(!s || !e){
+        setGlobalStatus('err', 'יש לבחור גם תאריך התחלה וגם תאריך סיום.');
+        return;
+      }
+      if(e < s){
+        setGlobalStatus('err', 'תאריך הסיום חייב להיות מאוחר או שווה לתאריך ההתחלה.');
+        return;
+      }
+      let totalUpdated = 0, linesTouched = 0;
+      state.lines.forEach(ln => {
+        let lnCount = 0;
+        for(let d = 0; d <= 6; d++){
+          lnCount += applyPeriodToLineDay(ln, String(d), s, e);
+        }
+        if(lnCount > 0){
+          totalUpdated += lnCount;
+          linesTouched++;
+          ln.periodStatus = null;
+        }
+      });
+      if(!totalUpdated){
+        setGlobalStatus('warn', 'עדיין לא נטענו סידורים באף קו. טען קודם dd.json או PDF ואז עדכן תאריכים.');
+        return;
+      }
+      setGlobalStatus('ok', `✓ טווח התאריכים עודכן ל־${isoToDmy(s)}–${isoToDmy(e)} בכל ${linesTouched} הקווים (${totalUpdated} סידורים).`);
+      renderAll();
+    });
+
+    $('extendAllPeriodBtn')?.addEventListener('click', () => {
+      let totalUpdated = 0, linesTouched = 0;
+      state.lines.forEach(ln => {
+        let lnCount = 0;
+        for(let d = 0; d <= 6; d++){
+          const dk = String(d);
+          if(!(ln.days[dk] || []).length) continue;
+          const cur = getLineDayPeriodRange(ln, dk);
+          const startIso = cur.start || todayIso();
+          const nextEnd = extendIsoByOneMonth(cur.end || startIso);
+          if(nextEnd) lnCount += applyPeriodToLineDay(ln, dk, startIso, nextEnd);
+        }
+        if(lnCount > 0){
+          totalUpdated += lnCount;
+          linesTouched++;
+          ln.periodStatus = null;
+        }
+      });
+      if(!totalUpdated){
+        setGlobalStatus('warn', 'עדיין לא נטענו סידורים באף קו.');
+        return;
+      }
+      syncGlobalInputs();
+      const p = getAllLinesPeriodRange();
+      setGlobalStatus('ok', `✓ תאריך הסיום הוארך בחודש בכל ${linesTouched} הקווים (${totalUpdated} סידורים)${p.start && p.end ? ` · טווח כולל: ${isoToDmy(p.start)}–${isoToDmy(p.end)}` : ''}.`);
       renderAll();
     });
 

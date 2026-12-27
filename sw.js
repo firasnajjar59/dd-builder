@@ -1,12 +1,12 @@
-const BUILDER_CACHE = 'dd-builder-v3';
+const BUILDER_CACHE = 'dd-builder-v4';
 const BUILDER_FILES = [
   './',
   './index.html',
   './manifest.json',
   './icon-192.png',
   './icon-512.png',
-  './css/builder.css?v=1',
-  './js/builder.js?v=3',
+  './css/builder.css?v=2',
+  './js/builder.js?v=4',
   './js/vendor/pdf.min.js',
   './js/vendor/pdf.worker.min.js'
 ];
