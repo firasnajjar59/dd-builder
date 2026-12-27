@@ -13,7 +13,7 @@
   <link rel="manifest" href="./manifest.json">
   <link rel="icon" type="image/png" href="./icon-192.png">
   <link rel="apple-touch-icon" href="./icon-192.png">
-  <link rel="stylesheet" href="./css/builder.css?v=1">
+  <link rel="stylesheet" href="./css/builder.css?v=3">
 </head>
 <body>
   <header class="app-header">
@@ -60,6 +60,26 @@
         <input id="uploadExistingDdInput" type="file" accept=".json,application/json" class="hidden">
         <button type="button" id="resetAllLinesBtn" class="btn ghost">🗑 התחל מאפס</button>
       </div>
+
+      <details class="sub-accordion" id="globalPeriodAccordion">
+        <summary>📅 שינוי / הארכת טווח תאריכים לכל הקווים</summary>
+        <p class="period-hint">אם התקבל אותו סידור מהחודש הקודם — אפשר להאריך כאן את התוקף לכל הקווים בבת אחת כדי שלא תקפוץ התראה למשתמשים.</p>
+        <div class="period-grid">
+          <div class="field">
+            <label for="globalPeriodStart">מתאריך</label>
+            <input id="globalPeriodStart" type="date">
+          </div>
+          <div class="field">
+            <label for="globalPeriodEnd">עד תאריך</label>
+            <input id="globalPeriodEnd" type="date">
+          </div>
+        </div>
+        <div class="period-actions">
+          <button type="button" id="applyGlobalPeriodBtn" class="btn primary sm">✓ החל על כל הקווים</button>
+          <button type="button" id="extendAllPeriodBtn" class="btn secondary sm">＋ הארך סיום בחודש לכולם</button>
+        </div>
+      </details>
+
       <div id="globalLoadStatus" class="status-note hidden"></div>
     </section>
 
@@ -114,6 +134,6 @@
     </div>
   </div>
 
-  <script src="./js/builder.js?v=3"></script>
+  <script src="./js/builder.js?v=5"></script>
 </body>
 </html>
